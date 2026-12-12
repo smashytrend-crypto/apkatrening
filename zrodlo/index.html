@@ -677,9 +677,14 @@ html.pasek-maly .gb-tab-nap { height:0; opacity:0; transform:scale(.85); }
 /* fragment nazwy pasujący do wyszukiwania */
 .gb-traf { font-weight:800; color:var(--red); background:var(--red-soft); border-radius:4px; padding:0 1px; }
 /* edytor bloku: zmiana kolejności przeciąganiem za uchwyt */
-.gb-blokrow { position:relative; transition:transform .22s cubic-bezier(.2,.9,.25,1); }
+.gb-blokrow { position:relative; overflow:hidden; transition:transform .22s cubic-bezier(.2,.9,.25,1); }
+.gb-blokprzod { position:relative; z-index:1; touch-action:pan-y; transition:transform .26s cubic-bezier(.2,.9,.25,1); will-change:transform; }
+.gb-blokprzod.odkryty { transform:translateX(-92px); }
+.gb-usun { position:absolute; top:0; right:0; bottom:1px; width:92px; border:none; background:var(--red); color:#fff; font:inherit; font-size:15px; font-weight:700; letter-spacing:-0.01em; cursor:pointer; visibility:hidden; transition:visibility 0s .3s; }
+.gb-blokrow.odslania .gb-usun { visibility:visible; transition:none; }
+.gb-usun:active { filter:brightness(.92); }
 .gb-blokrow.ciagniety { z-index:5; transition:none; border-radius:14px; box-shadow:0 18px 36px -14px rgba(17,19,24,.4); }
-.gb-uchwyt { flex-shrink:0; width:34px; height:44px; margin:-8px -8px -8px -10px; display:flex; align-items:center; justify-content:center; background:none; border:none; padding:0; color:#AEB3BB; cursor:grab; touch-action:none; -webkit-tap-highlight-color:transparent; border-radius:12px; }
+.gb-uchwyt { flex-shrink:0; width:40px; height:48px; margin:-10px -12px -10px -6px; display:flex; align-items:center; justify-content:center; background:none; border:none; padding:0; color:#AEB3BB; cursor:grab; touch-action:none; -webkit-tap-highlight-color:transparent; border-radius:12px; }
 .gb .gb-uchwyt, .gb .gb-uchwyt * { touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .gb-uchwyt:active, .ciagniety .gb-uchwyt { color:var(--red); cursor:grabbing; }
 .gb-uchwyt:focus-visible { outline:2px solid var(--red); outline-offset:-2px; }
@@ -3405,11 +3410,51 @@ function przeciagnijWiersz(ev, lista, od, przesun) {
 var IkonaUchwytu = () =>
   c.default.createElement(
     "svg",
-    { viewBox: "0 0 24 24", width: 18, height: 18, fill: "currentColor", "aria-hidden": "true" },
-    [6, 12, 18].map((y) =>
-      [9, 15].map((x) => c.default.createElement("circle", { key: `${x}-${y}`, cx: x, cy: y, r: 1.7 })),
-    ),
+    { viewBox: "0 0 24 24", width: 22, height: 22, fill: "currentColor", "aria-hidden": "true" },
+    [7, 12, 17].map((y) => c.default.createElement("rect", { key: y, x: 4, y: y - 1, width: 16, height: 2, rx: 1 })),
   );
+// przesunięcie ćwiczenia w bok (w lewo) odsłania przycisk „Usuń”; ruch w pionie zostaje przewijaniem
+var SZER_USUN = 92;
+function przesunWBok(ev, el, otwarty, ustaw) {
+  if (!el || (ev.pointerType === "mouse" && ev.button !== 0) || ev.target.closest("button")) return;
+  let x0 = ev.clientX,
+    y0 = ev.clientY,
+    baza = otwarty ? -SZER_USUN : 0,
+    tryb = 0,
+    x = baza,
+    ruch = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      let mx = e.clientX - x0,
+        my = e.clientY - y0;
+      if (!tryb) {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        tryb = Math.abs(mx) > Math.abs(my) ? 1 : -1;
+        tryb === 1 && ((el.style.transition = "none"), el.parentNode.classList.add("odslania"));
+      }
+      if (tryb !== 1) return;
+      e.preventDefault();
+      x = baza + mx;
+      x = x > 0 ? x / 4 : x < -SZER_USUN ? -SZER_USUN + (x + SZER_USUN) / 3 : x;
+      el.style.transform = `translateX(${x}px)`;
+    },
+    koniec = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      (window.removeEventListener("pointermove", ruch),
+        window.removeEventListener("pointerup", koniec),
+        window.removeEventListener("pointercancel", koniec));
+      if (tryb === 1) {
+        let otw = x < -SZER_USUN / 2;
+        (_k().flushSync(() => ustaw(otw)),
+          (el.style.transition = ""),
+          (el.style.transform = ""),
+          otw !== otwarty && wibruj(8),
+          otw || setTimeout(() => el.parentNode && !el.classList.contains("odkryty") && el.parentNode.classList.remove("odslania"), 300));
+      } else !tryb && e.type === "pointerup" && otwarty && ustaw(!1);
+    };
+  (window.addEventListener("pointermove", ruch, { passive: !1 }),
+    window.addEventListener("pointerup", koniec),
+    window.addEventListener("pointercancel", koniec));
+}
 function dte({ data: e, save: t, all: r, close: n, superOf: i }) {
   let { current: o, update: a } = Zb(e, t),
     [l, s] = (0, c.useState)(""),
@@ -3712,6 +3757,13 @@ function mte({
     [f, d] = (0, c.useState)(""),
     [g, w] = (0, c.useState)(null),
     listaBloku = (0, c.useRef)(null),
+    [odkryty, ustawOdkryty] = (0, c.useState)(null),
+    // dotknięcie poza odsłoniętym wierszem chowa przycisk „Usuń”
+    _zamknijUsun = (0, c.useEffect)(() => {
+      if (!odkryty) return;
+      let f = (e) => !e.target.closest(".gb-blokrow.odslania") && ustawOdkryty(null);
+      return (window.addEventListener("pointerdown", f, !0), () => window.removeEventListener("pointerdown", f, !0));
+    }, [odkryty]),
     // przeniesienie ćwiczenia w bloku z miejsca od na miejsce na
     przesun = (od, na) =>
       p((I) => {
@@ -3914,13 +3966,13 @@ function mte({
           c.default.createElement(
             "p",
             { className: "gb-empty", style: { padding: "20px 24px" } },
-            "Wybierz \u0107wiczenia z listy poni\u017Cej. Kolejno\u015B\u0107 zmienisz, przeci\u0105gaj\u0105c \u0107wiczenie za uchwyt z lewej strony.",
+            "Wybierz \u0107wiczenia z listy poni\u017Cej. Kolejno\u015B\u0107 zmienisz, przeci\u0105gaj\u0105c \u0107wiczenie za trzy paski z prawej strony.",
           ),
         E.length > 1 &&
           c.default.createElement(
             "p",
             { className: "gb-podp" },
-            "Przytrzymaj uchwyt \u2807\u2807 i przeci\u0105gnij, \u017Ceby zmieni\u0107 kolejno\u015B\u0107.",
+            "Przytrzymaj \u2261 z prawej i przeci\u0105gnij, \u017Ceby zmieni\u0107 kolejno\u015B\u0107. Przesu\u0144 \u0107wiczenie w lewo, \u017Ceby je usun\u0105\u0107.",
           ),
         c.default.createElement(
           "div",
@@ -3928,20 +3980,42 @@ function mte({
         E.map((z, F) =>
           c.default.createElement(
             "div",
-            { className: "gb-pick gb-blokrow", key: u.ids[F] },
+            { className: "gb-blokrow" + (odkryty === u.ids[F] ? " odslania" : ""), key: u.ids[F] },
             c.default.createElement(
               "button",
               {
-                className: "gb-uchwyt",
-                "aria-label": `Zmie\u0144 kolejno\u015B\u0107: ${z.name} (strza\u0142ki w g\xF3r\u0119 i w d\xF3\u0142)`,
-                onPointerDown: (W) => przeciagnijWiersz(W, listaBloku.current, F, przesun),
-                onKeyDown: (W) => {
-                  let q = W.key === "ArrowUp" ? F - 1 : W.key === "ArrowDown" ? F + 1 : -1;
-                  q >= 0 && q < E.length && (W.preventDefault(), przesun(F, q));
+                className: "gb-usun",
+                tabIndex: odkryty === u.ids[F] ? 0 : -1,
+                "aria-hidden": odkryty === u.ids[F] ? void 0 : "true",
+                "aria-label": `Usu\u0144 z bloku: ${z.name}`,
+                onClick: (W) => {
+                  let wiersz = W.currentTarget.parentNode,
+                    id = u.ids[F],
+                    usun = () => (ustawOdkryty(null), p((I) => ({ ...I, ids: I.ids.filter((x) => x !== id) })));
+                  (wibruj(12),
+                    wiersz.animate
+                      ? (wiersz.animate(
+                          [
+                            { height: wiersz.offsetHeight + "px", opacity: 1 },
+                            { height: "0px", opacity: 0 },
+                          ],
+                          { duration: 220, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" },
+                        ).onfinish = usun)
+                      : usun());
                 },
               },
-              c.default.createElement(IkonaUchwytu, null),
+              "Usu\u0144",
             ),
+            c.default.createElement(
+              "div",
+              {
+                className: "gb-pick gb-blokprzod" + (odkryty === u.ids[F] ? " odkryty" : ""),
+                onPointerDown: (W) => {
+                  let ten = odkryty === u.ids[F];
+                  (odkryty && !ten && ustawOdkryty(null),
+                    przesunWBok(W, W.currentTarget, ten, (o) => ustawOdkryty(o ? u.ids[F] : null)));
+                },
+              },
             c.default.createElement("span", { className: "gb-check" }, F + 1),
             c.default.createElement(
               "span",
@@ -3988,12 +4062,17 @@ function mte({
             c.default.createElement(
               "button",
               {
-                className: "gb-tplact",
-                onClick: () =>
-                  p({ ...u, ids: u.ids.filter((W) => W !== u.ids[F]) }),
-                "aria-label": "Usu\u0144 z bloku",
+                className: "gb-uchwyt",
+                "aria-label": `Zmie\u0144 kolejno\u015B\u0107: ${z.name} (strza\u0142ki w g\xF3r\u0119 i w d\xF3\u0142, Delete usuwa)`,
+                onPointerDown: (W) => (ustawOdkryty(null), przeciagnijWiersz(W, listaBloku.current, F, przesun)),
+                onKeyDown: (W) => {
+                  let q = W.key === "ArrowUp" ? F - 1 : W.key === "ArrowDown" ? F + 1 : -1;
+                  q >= 0 && q < E.length && (W.preventDefault(), przesun(F, q));
+                  (W.key === "Delete" || W.key === "Backspace") && (W.preventDefault(), ustawOdkryty(u.ids[F]));
+                },
               },
-              "\xD7",
+              c.default.createElement(IkonaUchwytu, null),
+            ),
             ),
           ),
         ),
