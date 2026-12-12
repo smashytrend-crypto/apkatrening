@@ -672,6 +672,19 @@ html.pasek-maly .gb-tab-nap { height:0; opacity:0; transform:scale(.85); }
 .gb-search:focus { outline:none; border-color:var(--red); }
 .gb-searchlight { display:block; width:calc(100% - 28px); margin:0 14px 8px; background:var(--surf); border:1px solid var(--line); border-radius:13px; padding:11px 14px; font-size:16px; font-family:inherit; color:var(--ink); }
 .gb-searchlight::placeholder { color:var(--muted); }
+.gb-search::-webkit-search-decoration, .gb-searchlight::-webkit-search-decoration { -webkit-appearance:none; }
+.gb-searchlight { scroll-margin-top:12px; }
+/* fragment nazwy pasujący do wyszukiwania */
+.gb-traf { font-weight:800; color:var(--red); background:var(--red-soft); border-radius:4px; padding:0 1px; }
+/* edytor bloku: zmiana kolejności przeciąganiem za uchwyt */
+.gb-blokrow { position:relative; transition:transform .22s cubic-bezier(.2,.9,.25,1); }
+.gb-blokrow.ciagniety { z-index:5; transition:none; border-radius:14px; box-shadow:0 18px 36px -14px rgba(17,19,24,.4); }
+.gb-uchwyt { flex-shrink:0; width:34px; height:44px; margin:-8px -8px -8px -10px; display:flex; align-items:center; justify-content:center; background:none; border:none; padding:0; color:#AEB3BB; cursor:grab; touch-action:none; -webkit-tap-highlight-color:transparent; border-radius:12px; }
+.gb .gb-uchwyt, .gb .gb-uchwyt * { touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.gb-uchwyt:active, .ciagniety .gb-uchwyt { color:var(--red); cursor:grabbing; }
+.gb-uchwyt:focus-visible { outline:2px solid var(--red); outline-offset:-2px; }
+.gb-bloklista.ciagnie, .gb-bloklista.ciagnie * { cursor:grabbing; }
+.gb-podp { font-size:12px; color:var(--muted); margin:-2px 20px 8px; line-height:1.4; }
 .gb-searchlight:focus { outline:none; border-color:var(--red); }
 .gb-scroll { display:flex; gap:7px; overflow-x:auto; padding:12px 16px 2px; scrollbar-width:none; }
 .gb-scroll::-webkit-scrollbar { display:none; }
@@ -3204,28 +3217,215 @@ function pte({
     ),
   );
 }
+// --- Wyszukiwarka ćwiczeń ---
+// Bez względu na wielkość liter i polskie znaki („sciaganie” znajdzie „Ściąganie”), słowa w dowolnej
+// kolejności i ich początki („wyc ham” → „Wyciskanie … Hammer”), drobne literówki („wyciskanei”).
+// Najtrafniejsze, a przy równym dopasowaniu najczęściej robione ćwiczenia są na górze listy.
+var bezOgonkow = (t) =>
+    String(t || "")
+      .toLowerCase()
+      .replace(/ł/g, "l")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, ""),
+  slowaFrazy = (t) => bezOgonkow(t).split(/[^a-z0-9]+/).filter(Boolean),
+  opisyCw = new WeakMap(),
+  opisCw = (z) => {
+    let o = opisyCw.get(z);
+    return (
+      o ||
+        ((o = { nazwa: bezOgonkow(z.name), reszta: bezOgonkow(`${z.group} ${z.gear}`) }),
+        (o.slowa = o.nazwa.split(/[^a-z0-9]+/).filter(Boolean)),
+        opisyCw.set(z, o)),
+      o
+    );
+  },
+  // najwyżej jedna pomyłka: zła, brakująca, nadmiarowa albo zamieniona miejscami litera
+  jednaPomylka = (a, b) => {
+    if (Math.abs(a.length - b.length) > 1) return !1;
+    let i = 0,
+      j = 0,
+      bl = 0;
+    for (; i < a.length && j < b.length; )
+      if (a[i] === b[j]) (i++, j++);
+      else {
+        if (++bl > 1) return !1;
+        a.length === b.length
+          ? a[i + 1] === b[j] && a[i] === b[j + 1]
+            ? ((i += 2), (j += 2))
+            : (i++, j++)
+          : a.length > b.length
+            ? i++
+            : j++;
+      }
+    return bl + (a.length - i) + (b.length - j) <= 1;
+  },
+  // literówka w środku słowa (pierwsza litera musi się zgadzać — tam pomyłki prawie się nie zdarzają)
+  prawie = (a, b) =>
+    a.length >= 4 &&
+    a[0] === b[0] &&
+    [a.length, a.length + 1, a.length - 1].some((n) => n <= b.length && jednaPomylka(a, b.slice(0, n))),
+  wynikCw = (z, fraza, slowa) => {
+    let o = opisCw(z),
+      w = o.nazwa.startsWith(fraza) ? 100 : o.nazwa.includes(fraza) ? 50 : 0;
+    for (let x of slowa)
+      if (o.slowa.some((y) => y.startsWith(x))) w += 20;
+      else if (o.nazwa.includes(x)) w += 10;
+      else if (o.reszta.includes(x)) w += 3;
+      else if (o.slowa.some((y) => prawie(x, y))) w += 5;
+      else return -1;
+    return w;
+  },
+  // null = puste pole wyszukiwania (lista zostaje w zwykłej kolejności)
+  szukajCw = (lista, tekst, uzycia) => {
+    let fraza = bezOgonkow(tekst).trim().replace(/\s+/g, " "),
+      slowa = slowaFrazy(fraza);
+    return slowa.length
+      ? lista
+          .map((z) => [z, wynikCw(z, fraza, slowa)])
+          .filter((x) => x[1] >= 0)
+          .sort(
+            (a, b) =>
+              b[1] - a[1] ||
+              (uzycia.get(b[0].id) || 0) - (uzycia.get(a[0].id) || 0) ||
+              a[0].name.localeCompare(b[0].name, "pl"),
+          )
+          .map((x) => x[0])
+      : null;
+  },
+  // w ilu treningach było każde ćwiczenie (tylko do kolejności podpowiedzi)
+  uzyciaCw = (e) =>
+    zHist(e, "uzyciaCw", () => {
+      let m = new Map();
+      return (
+        e.workouts.forEach((w) =>
+          new Set(w.entries.map((x) => x.exerciseId)).forEach((id) => m.set(id, (m.get(id) || 0) + 1)),
+        ),
+        m
+      );
+    });
+// Nazwa ćwiczenia z wyróżnionym fragmentem, który pasuje do wpisanego tekstu.
+function Traf({ tekst: t, szukaj: q }) {
+  let slowa = slowaFrazy(q),
+    n = bezOgonkow(t);
+  if (!slowa.length || n.length !== t.length) return t;
+  let z = new Array(t.length).fill(!1);
+  slowa.forEach((x) => {
+    let m = new RegExp(`(^|[^a-z0-9])${x}`).exec(n),
+      od = m ? m.index + m[1].length : n.indexOf(x);
+    if (od >= 0) for (let i = od; i < od + x.length; i++) z[i] = !0;
+  });
+  let cz = [];
+  for (let i = 0; i < t.length; ) {
+    let j = i;
+    for (; j < t.length && z[j] === z[i]; ) j++;
+    (cz.push(z[i] ? c.default.createElement("b", { className: "gb-traf", key: i }, t.slice(i, j)) : t.slice(i, j)), (i = j));
+  }
+  return cz;
+}
+// Pole wyszukiwania: po stuknięciu przesuwa się na górę ekranu, żeby podpowiedzi były widoczne nad klawiaturą.
+var naGoreEkranu = (ev) => {
+  let el = ev.currentTarget;
+  setTimeout(() => {
+    let y = el.getBoundingClientRect().top + window.scrollY - 12;
+    Math.abs(window.scrollY - y) > 4 && window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+  }, 300);
+};
+// Przeciąganie wiersza za uchwyt (palcem albo myszą). W trakcie ruchu przesuwane są tylko elementy
+// na ekranie, bez przerysowywania aplikacji; nowa kolejność jest ustawiana po puszczeniu.
+function przeciagnijWiersz(ev, lista, od, przesun) {
+  if (!lista || lista.classList.contains("ciagnie") || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+  let wiersze = [...lista.children].filter((x) => x.classList.contains("gb-blokrow")),
+    w = wiersze[od];
+  if (!w || wiersze.length < 2) return;
+  ev.preventDefault();
+  let poz = wiersze.map((x) => {
+      let r = x.getBoundingClientRect();
+      return { g: r.top + window.scrollY, h: r.height };
+    }),
+    krok = poz[od].h + Math.max(0, poz[1].g - poz[0].g - poz[0].h),
+    srodek = poz[od].g + poz[od].h / 2,
+    start = ev.clientY + window.scrollY,
+    y = ev.clientY,
+    dy = 0,
+    cel = od,
+    ramka = 0,
+    rysuj = () => {
+      let n = 0;
+      (poz.forEach((p, j) => {
+        j !== od && p.g + p.h / 2 < srodek + dy && n++;
+      }),
+        n !== cel && ((cel = n), wibruj(5)),
+        (w.style.transform = `translateY(${dy}px) scale(1.02)`),
+        wiersze.forEach((x, j) => {
+          j !== od &&
+            (x.style.transform =
+              od < j && j <= cel ? `translateY(${-krok}px)` : cel <= j && j < od ? `translateY(${krok}px)` : "");
+        }));
+    },
+    ruch = (e) => {
+      e.pointerId === ev.pointerId && (e.preventDefault(), (y = e.clientY), (dy = y + window.scrollY - start), rysuj());
+    },
+    // przy krawędzi ekranu lista sama się przewija
+    przewijaj = () => {
+      ramka = requestAnimationFrame(przewijaj);
+      let v =
+        y < 90 ? -Math.ceil((90 - y) / 5) : y > window.innerHeight - 110 ? Math.ceil((y - window.innerHeight + 110) / 5) : 0;
+      v && (window.scrollBy(0, v), (dy = y + window.scrollY - start), rysuj());
+    },
+    koniec = (e) => {
+      if (e && e.pointerId !== ev.pointerId) return;
+      (cancelAnimationFrame(ramka),
+        window.removeEventListener("pointermove", ruch),
+        window.removeEventListener("pointerup", koniec),
+        window.removeEventListener("pointercancel", koniec));
+      let przed = w.getBoundingClientRect().top;
+      (wiersze.forEach((x) => {
+        ((x.style.transition = "none"), (x.style.transform = ""));
+      }),
+        lista.classList.remove("ciagnie"),
+        w.classList.remove("ciagniety"),
+        cel !== od && _k().flushSync(() => przesun(od, cel)));
+      let po = w.getBoundingClientRect().top;
+      (requestAnimationFrame(() => wiersze.forEach((x) => (x.style.transition = ""))),
+        Math.abs(przed - po) > 1 &&
+          w.animate &&
+          w.animate([{ transform: `translateY(${przed - po}px) scale(1.02)` }, { transform: "none" }], {
+            duration: 220,
+            easing: "cubic-bezier(.2,.9,.25,1)",
+          }));
+    };
+  (lista.classList.add("ciagnie"),
+    w.classList.add("ciagniety"),
+    wibruj(10),
+    window.addEventListener("pointermove", ruch, { passive: !1 }),
+    window.addEventListener("pointerup", koniec),
+    window.addEventListener("pointercancel", koniec),
+    przewijaj());
+}
+var IkonaUchwytu = () =>
+  c.default.createElement(
+    "svg",
+    { viewBox: "0 0 24 24", width: 18, height: 18, fill: "currentColor", "aria-hidden": "true" },
+    [6, 12, 18].map((y) =>
+      [9, 15].map((x) => c.default.createElement("circle", { key: `${x}-${y}`, cx: x, cy: y, r: 1.7 })),
+    ),
+  );
 function dte({ data: e, save: t, all: r, close: n, superOf: i }) {
   let { current: o, update: a } = Zb(e, t),
     [l, s] = (0, c.useState)(""),
     [u, p] = (0, c.useState)(null),
     [f, d] = (0, c.useState)(null),
     g = (0, c.useMemo)(() => {
-      let h = l.trim().toLowerCase();
-      return r
-        .filter(
-          (k) =>
-            (!u || k.group === u) &&
-            (h === "" ||
-              k.name.toLowerCase().includes(h) ||
-              k.group.toLowerCase().includes(h) ||
-              k.gear.toLowerCase().includes(h)),
-        )
-        .sort(
+      let h = r.filter((k) => !u || k.group === u);
+      return (
+        szukajCw(h, l, uzyciaCw(e)) ||
+        h.sort(
           (k, y) =>
             Br.indexOf(k.group) - Br.indexOf(y.group) ||
             k.name.localeCompare(y.name, "pl"),
-        );
-    }, [r, l, u]),
+        )
+      );
+    }, [r, l, u, e.workouts]),
     w = (h) => {
       let k = bm(e, h.id, o?.id),
         y = k ? k.sets.length : 3,
@@ -3383,9 +3583,13 @@ function dte({ data: e, save: t, all: r, close: n, superOf: i }) {
       ),
       c.default.createElement("input", {
         className: "gb-search",
-        placeholder: "Wyszukaj \u0107wiczenie",
+        type: "search",
+        enterKeyHint: "search",
+        autoComplete: "off",
+        placeholder: "Wyszukaj \u0107wiczenie, np. wyc hammer",
         value: l,
         onChange: (h) => s(h.target.value),
+        onKeyDown: (h) => h.key === "Enter" && h.currentTarget.blur(),
       }),
       c.default.createElement(
         "div",
@@ -3422,7 +3626,8 @@ function dte({ data: e, save: t, all: r, close: n, superOf: i }) {
         ),
       ),
       g.map((h) => {
-        let k = h.group !== b ? ((b = h.group), h.group) : null;
+        // przy wyszukiwaniu lista jest ułożona od najlepszego dopasowania, bez nagłówków partii
+        let k = !l.trim() && h.group !== b ? ((b = h.group), h.group) : null;
         return c.default.createElement(
           c.default.Fragment,
           { key: h.id },
@@ -3452,7 +3657,7 @@ function dte({ data: e, save: t, all: r, close: n, superOf: i }) {
               c.default.createElement(
                 "span",
                 { className: "gb-rowname" },
-                h.name,
+                c.default.createElement(Traf, { tekst: h.name, szukaj: l }),
               ),
               c.default.createElement(
                 "span",
@@ -3506,6 +3711,14 @@ function mte({
     ),
     [f, d] = (0, c.useState)(""),
     [g, w] = (0, c.useState)(null),
+    listaBloku = (0, c.useRef)(null),
+    // przeniesienie ćwiczenia w bloku z miejsca od na miejsce na
+    przesun = (od, na) =>
+      p((I) => {
+        let ids = [...I.ids],
+          [z] = ids.splice(od, 1);
+        return (ids.splice(na, 0, z), { ...I, ids });
+      }),
     x = () => {
       let E = g.name.trim();
       if (!E) return;
@@ -3646,17 +3859,10 @@ function mte({
       });
   if (u) {
     let E = u.ids.map(n),
-      M = f.trim().toLowerCase(),
-      I = r
-        .filter((z) => !u.ids.includes(z.id))
-        .filter(
-          (z) =>
-            M === "" ||
-            z.name.toLowerCase().includes(M) ||
-            z.group.toLowerCase().includes(M) ||
-            z.gear.toLowerCase().includes(M),
-        )
-        .sort(
+      M = r.filter((z) => !u.ids.includes(z.id)),
+      I =
+        szukajCw(M, f, uzyciaCw(e)) ||
+        M.sort(
           (z, F) =>
             Br.indexOf(z.group) - Br.indexOf(F.group) ||
             z.name.localeCompare(F.name, "pl"),
@@ -3708,12 +3914,34 @@ function mte({
           c.default.createElement(
             "p",
             { className: "gb-empty", style: { padding: "20px 24px" } },
-            "Wybierz \u0107wiczenia z listy poni\u017Cej. Kolejno\u015B\u0107 b\u0119dzie taka, jak je dodasz.",
+            "Wybierz \u0107wiczenia z listy poni\u017Cej. Kolejno\u015B\u0107 zmienisz, przeci\u0105gaj\u0105c \u0107wiczenie za uchwyt z lewej strony.",
           ),
+        E.length > 1 &&
+          c.default.createElement(
+            "p",
+            { className: "gb-podp" },
+            "Przytrzymaj uchwyt \u2807\u2807 i przeci\u0105gnij, \u017Ceby zmieni\u0107 kolejno\u015B\u0107.",
+          ),
+        c.default.createElement(
+          "div",
+          { className: "gb-bloklista", ref: listaBloku },
         E.map((z, F) =>
           c.default.createElement(
             "div",
-            { className: "gb-pick", key: u.ids[F] },
+            { className: "gb-pick gb-blokrow", key: u.ids[F] },
+            c.default.createElement(
+              "button",
+              {
+                className: "gb-uchwyt",
+                "aria-label": `Zmie\u0144 kolejno\u015B\u0107: ${z.name} (strza\u0142ki w g\xF3r\u0119 i w d\xF3\u0142)`,
+                onPointerDown: (W) => przeciagnijWiersz(W, listaBloku.current, F, przesun),
+                onKeyDown: (W) => {
+                  let q = W.key === "ArrowUp" ? F - 1 : W.key === "ArrowDown" ? F + 1 : -1;
+                  q >= 0 && q < E.length && (W.preventDefault(), przesun(F, q));
+                },
+              },
+              c.default.createElement(IkonaUchwytu, null),
+            ),
             c.default.createElement("span", { className: "gb-check" }, F + 1),
             c.default.createElement(
               "span",
@@ -3769,6 +3997,7 @@ function mte({
             ),
           ),
         ),
+        ),
         u.id &&
           E.length > 0 &&
           c.default.createElement(
@@ -3787,6 +4016,17 @@ function mte({
           I.length,
           ")",
         ),
+        c.default.createElement("input", {
+          className: "gb-searchlight",
+          type: "search",
+          enterKeyHint: "search",
+          autoComplete: "off",
+          placeholder: "Szukaj \u0107wiczenia, np. wyc hammer",
+          value: f,
+          onFocus: naGoreEkranu,
+          onChange: (z) => d(z.target.value),
+          onKeyDown: (z) => z.key === "Enter" && z.currentTarget.blur(),
+        }),
         g
           ? c.default.createElement(
               "div",
@@ -3878,13 +4118,6 @@ function mte({
                   : "Dodaj w\u0142asne \u0107wiczenie",
               ),
             ),
-        c.default.createElement("input", {
-          className: "gb-searchlight",
-          autoComplete: "off",
-          placeholder: "Wpisz nazw\u0119 \u0107wiczenia\u2026",
-          value: f,
-          onChange: (z) => d(z.target.value),
-        }),
         I.map((z) =>
           c.default.createElement(
             "button",
@@ -3905,7 +4138,7 @@ function mte({
               c.default.createElement(
                 "span",
                 { className: "gb-rowname" },
-                z.name,
+                c.default.createElement(Traf, { tekst: z.name, szukaj: f }),
               ),
               c.default.createElement(
                 "span",
@@ -6528,15 +6761,10 @@ function wte({ data: e, save: t, all: r, find: n, wId: i, close: o }) {
         p(""));
     };
   if (l) {
-    let k = u.trim().toLowerCase(),
-      y = r
-        .filter(
-          (m) =>
-            k === "" ||
-            m.name.toLowerCase().includes(k) ||
-            m.group.toLowerCase().includes(k) ||
-            m.gear.toLowerCase().includes(k),
-        )
+    let y =
+      szukajCw(r, u, uzyciaCw(e)) ||
+      r
+        .slice()
         .sort(
           (m, O) =>
             Br.indexOf(m.group) - Br.indexOf(O.group) ||
@@ -6560,9 +6788,13 @@ function wte({ data: e, save: t, all: r, find: n, wId: i, close: o }) {
         ),
         c.default.createElement("input", {
           className: "gb-search",
-          placeholder: "Wyszukaj \u0107wiczenie",
+          type: "search",
+          enterKeyHint: "search",
+          autoComplete: "off",
+          placeholder: "Wyszukaj \u0107wiczenie, np. wyc hammer",
           value: u,
           onChange: (m) => p(m.target.value),
+          onKeyDown: (m) => m.key === "Enter" && m.currentTarget.blur(),
         }),
       ),
       c.default.createElement(
@@ -6579,7 +6811,7 @@ function wte({ data: e, save: t, all: r, find: n, wId: i, close: o }) {
               c.default.createElement(
                 "span",
                 { className: "gb-rowname" },
-                m.name,
+                c.default.createElement(Traf, { tekst: m.name, szukaj: u }),
               ),
               c.default.createElement(
                 "span",
